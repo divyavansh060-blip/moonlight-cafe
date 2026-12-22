@@ -335,7 +335,7 @@
                         </div>
                         <p id="statusMessage" style="color:red; font-weight:bold; margin: 10px 0; font-size: 13px;"></p>
                         <button class="add-btn" style="width:100%; margin-top:12px; height:36px;" onclick="app.launchUpiIntent()">📲 Launch UPI App Link</button>
-                        <button class="action-btn-prime" style="background:#0288d1; color:#fff; font-size:12px; padding:10px; margin-top:10px; box-shadow:none;" onclick="app.verifyOnlinePayment()">✅ I Have Paid Successfully</button>
+                        <button class="action-btn-prime" style="background:#0288d1; color:#fff; font-size:12px; padding:10px; margin-top:10px; box-shadow:none;" onclick="app.verifyOnlinePayment()">✅ I Have Paid - Send Order</button>
                     </div>
                 </div>
 
@@ -827,6 +827,7 @@
             }
 
             showOrderStatus() {
+                if (this.trackId) return;
                 const ready = new Date(Date.now() + CAFE.readyMinutes * 60000).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
                 const box = document.getElementById('order-status');
                 box.innerText = `🍳 Press Send in WhatsApp to place your order. It should be ready by about ${ready}.`;
@@ -847,6 +848,8 @@
                 const params = new URLSearchParams(location.search);
                 if (params.has('owner')) return this.showOwnerPanel();
                 if (!db || params.has('qr')) return;
+                const lastOrder = localStorage.getItem('moon_track');
+                if (lastOrder) this.trackOrder(lastOrder);
                 db.doc('settings/stock').onSnapshot(snap => {
                     CAFE.soldOut = (snap.data() && snap.data().soldOut) || [];
                     this.applyCafeSettings();
@@ -855,8 +858,9 @@
             }
 
             saveCloudOrder(name, phone, address, payment) {
-                if (!db) return;
-                db.collection('orders').add({
+                if (!db) return null;
+                const ref = db.collection('orders').doc();
+                const done = ref.set({
                     name: name.slice(0, 60),
                     phone,
                     address: address.slice(0, 200),
@@ -867,7 +871,63 @@
                     total: Number(document.getElementById('bill-grand').innerText.replace(/[^0-9.]/g, '')),
                     status: 'new',
                     createdAt: firebase.firestore.FieldValue.serverTimestamp()
-                }).catch(err => console.log(err.message));
+                });
+                return { id: ref.id, done };
+            }
+
+            async sendPaidOrder(name, phone, address) {
+                if (this.sending) return;
+                this.sending = true;
+                this.triggerGlobalOverlayLoader(true);
+                try {
+                    const saved = this.saveCloudOrder(name, phone, address, 'Online UPI');
+                    await Promise.race([saved.done, new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 10000))]);
+                    this.showOrderStatus();
+                    this.saveOrderHistory();
+                    this.finishOrder();
+                    this.trackOrder(saved.id);
+                } catch (err) {
+                    console.log(err.message);
+                    alert('The order could not be sent. Do not pay again. Please show your payment to the staff.');
+                }
+                this.sending = false;
+                this.triggerGlobalOverlayLoader(false);
+            }
+
+            finishOrder() {
+                localStorage.setItem('moon_last_order', JSON.stringify(this.cartState));
+                this.cartState = {};
+                this.isCouponApplied = false;
+                this.paymentVerifiedToken = false;
+                localStorage.setItem('moon_cart_store', JSON.stringify(this.cartState));
+                localStorage.setItem('moon_coupon_state', false);
+                document.getElementById('custNote').value = '';
+                document.getElementById('checkoutPaymentSelect').value = '';
+                this.handlePaymentUI('');
+                this.updateBadgesQuantityUI();
+                this.refreshActiveCatalogViews();
+                this.switchTab('home');
+            }
+
+            // Live order status on the customer's phone
+            trackOrder(id) {
+                this.trackId = id;
+                localStorage.setItem('moon_track', id);
+                if (this.stopTracking) this.stopTracking();
+                this.stopTracking = db.collection('orders').doc(id).onSnapshot(snap => {
+                    const order = snap.data();
+                    if (!order) return;
+                    let text = '✅ Order received.';
+                    if (order.status === 'cancelled') text = '❌ Order cancelled. Please ask the staff.';
+                    else if (order.status === 'preparing') text = '🍳 Your order is being prepared.';
+                    else if (order.status === 'done') text = '🎉 Your order is ready!';
+                    else if (order.payment === 'Online UPI') text = order.paid
+                        ? '✅ Payment received. Order confirmed.'
+                        : '⏳ Waiting for the cafe to confirm your payment...';
+                    const box = document.getElementById('order-status');
+                    box.innerText = `${text}\nOrder total: ₹${order.total}`;
+                    box.style.display = 'block';
+                }, err => console.log(err.message));
             }
 
             // Owner and kitchen screen: open index.html?owner
@@ -932,7 +992,11 @@
 
             renderOwnerOrders(docs) {
                 const orders = docs.map(d => ({ ref: d.ref, ...d.data() }));
-                const valid = orders.filter(o => o.status !== 'cancelled');
+                const unpaid = o => o.payment === 'Online UPI' && !o.paid;
+                const valid = orders.filter(o => o.status !== 'cancelled' && !unpaid(o));
+                const waiting = orders.filter(o => o.status === 'new').length;
+                if (this.lastWaiting !== undefined && waiting > this.lastWaiting) this.beep();
+                this.lastWaiting = waiting;
                 const sales = valid.reduce((sum, o) => sum + (Number(o.total) || 0), 0);
                 const sold = {};
                 valid.forEach(o => (o.items || []).forEach(i => sold[i.name] = (sold[i.name] || 0) + i.qty));
@@ -962,12 +1026,33 @@
                         button.onclick = () => o.ref.update({ status }).catch(err => alert(err.message));
                         card.appendChild(button);
                     };
-                    if (next[o.status]) {
+                    if (o.status === 'new' && unpaid(o)) {
+                        card.appendChild(this.makeElement('b', `⚠️ Check ₹${o.total} in your UPI app first`));
+                        card.appendChild(this.makeElement('br', ''));
+                        const paid = this.makeElement('button', '✅ Payment received', 'add-btn');
+                        paid.style.margin = '8px 8px 0 0';
+                        paid.onclick = () => o.ref.update({ paid: true }).catch(err => alert(err.message));
+                        card.appendChild(paid);
+                        addButton('Cancel', 'cancelled');
+                    } else if (next[o.status]) {
                         addButton(next[o.status][1], next[o.status][0]);
                         addButton('Cancel', 'cancelled');
                     }
                     list.appendChild(card);
                 });
+            }
+
+            // Short sound for a new order (works after the owner has tapped the page)
+            beep() {
+                try {
+                    const audio = this.audio || (this.audio = new AudioContext());
+                    audio.resume();
+                    const tone = audio.createOscillator();
+                    tone.frequency.value = 880;
+                    tone.connect(audio.destination);
+                    tone.start();
+                    tone.stop(audio.currentTime + 0.4);
+                } catch (e) { console.log(e.message); }
             }
 
             renderOwnerStock(soldOut, fail) {
@@ -1192,37 +1277,14 @@
                 window.location.href = `upi://pay?pa=9978789793@ptyes&pn=Moonlight%20Cafe&am=${total}&cu=INR`;
             }
 
+            // The app cannot see the bank. The order waits until the owner confirms the money.
             verifyOnlinePayment() {
                 if (this.timeRemaining <= 0) {
                     alert("QR Code has expired. Please select payment method again.");
                     return;
                 }
-
-                this.triggerGlobalOverlayLoader(true);
-                const statusMessageElement = document.getElementById("statusMessage");
-                statusMessageElement.innerHTML = "⏳ Please wait...";
-                statusMessageElement.style.color = "orange";
-
-                setTimeout(() => {
-                    this.triggerGlobalOverlayLoader(false);
-                    let simulationCheckSuccess = confirm("Did you successfully complete the payment in your UPI app?");
-                    
-                    if (simulationCheckSuccess) {
-                        clearInterval(this.countdownInterval);
-                        this.paymentVerifiedToken = true;
-                        document.getElementById("whatsappButton").disabled = false;
-                        
-                        statusMessageElement.innerHTML = "✅ Payment noted. The cafe will check it.";
-                        statusMessageElement.style.color = "#00c853";
-                        alert("✅ You can now send your order on WhatsApp.");
-                    } else {
-                        this.paymentVerifiedToken = false;
-                        document.getElementById("whatsappButton").disabled = true;
-                        statusMessageElement.innerHTML = "❌ Payment not confirmed. Please pay or use Cash On Delivery.";
-                        statusMessageElement.style.color = "#ff4d6d";
-                        alert("❌ Payment not confirmed. Please scan and try again.");
-                    }
-                }, 2500);
+                this.paymentVerifiedToken = true;
+                this.submitFinalCheckout();
             }
 
             submitFinalCheckout() {
@@ -1246,7 +1308,7 @@
                 else document.getElementById('err-paymode').style.display='none';
 
                 if (payMode === "Online UPI" && !this.paymentVerifiedToken) {
-                    alert("❌ Security Block: Please click 'I Have Paid Successfully' and complete the verification step before submitting.");
+                    alert("❌ Security Block: Please pay, then tap 'I Have Paid - Send Order'.");
                     return;
                 }
 
@@ -1274,7 +1336,14 @@
                 }
                 text += `\n_Sent via Premium Mobile WebApp System_`;
 
-                this.saveCloudOrder(name, phone, addr, payMode);
+                if (payMode === "Online UPI" && db && navigator.onLine) {
+                    this.sendPaidOrder(name, phone, addr);
+                    return;
+                }
+
+                this.trackId = null;
+                const saved = this.saveCloudOrder(name, phone, addr, payMode);
+                if (saved) saved.done.then(() => this.trackOrder(saved.id)).catch(err => console.log(err.message));
 
                 const orderUrl = `https://wa.me/${this.WHATSAPP_MERCHANT_PHONE}?text=${encodeURIComponent(text)}`;
                 const orderWindow = window.open(orderUrl, '_blank');
