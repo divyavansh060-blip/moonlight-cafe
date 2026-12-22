@@ -5,7 +5,7 @@
 
 <meta name="theme-color" content="#110724">
 
-<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon.png">
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Moonlight Cafe - Premium Mobile WebApp</title>
@@ -183,6 +183,11 @@
                 <p id="lang-tagline">Magic Music & Moonlight Garden Vibes ✨ Taste Delicious Food Under The Beautiful Moonlight</p>
             </div>
 
+            <div id="table-actions" class="panel" style="display:none; gap:10px;">
+                <button class="add-btn" style="flex:1;" onclick="app.callTable('Please send a waiter')">🙋 Call Waiter</button>
+                <button class="add-btn" style="flex:1;" onclick="app.callTable('Please bring the bill')">🧾 Request Bill</button>
+            </div>
+
             <div class="trending-section">
                 <div class="section-title">🔥 <span id="lang-trending">Trending Dishes</span></div>
                 <div class="trending-container no-scrollbar" id="trending-row"></div>
@@ -224,6 +229,28 @@
                 
                 <button class="action-btn-prime" style="background:var(--accent-gradient); color:#000; margin-top:10px;" onclick="app.saveProfileData()">💾 Save Profile Info</button>
             </div>
+
+            <div class="panel">
+                <h3>🕘 My Orders</h3>
+                <div id="order-history"></div>
+            </div>
+
+            <div class="panel">
+                <h3>⭐ Rate Your Experience</h3>
+                <div class="form-group">
+                    <select id="feedbackStars">
+                        <option value="5">⭐⭐⭐⭐⭐</option>
+                        <option value="4">⭐⭐⭐⭐</option>
+                        <option value="3">⭐⭐⭐</option>
+                        <option value="2">⭐⭐</option>
+                        <option value="1">⭐</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <input type="text" id="feedbackText" placeholder="Your feedback" maxlength="200">
+                </div>
+                <button class="add-btn" style="width:100%;" onclick="app.sendFeedback()">Send on WhatsApp</button>
+            </div>
         </div>
 
         <div id="view-cart" class="view-panel" style="display:none;">
@@ -232,10 +259,16 @@
             <div id="cart-empty-msg" class="panel" style="text-align:center; padding:40px 20px; display:none;">
                 <i class="fa-solid fa-bag-shopping" style="font-size:40px; color:var(--text-muted); margin-bottom:12px;"></i>
                 <p style="font-size:14px; color:var(--text-muted);" id="lang-empty">Your Cart is Empty 🌙</p>
+                <button id="reorderBtn" class="add-btn" style="display:none; margin-top:14px;" onclick="app.repeatLastOrder()">🔁 Repeat Last Order</button>
             </div>
 
             <div id="cart-active-wrapper">
                 <div class="panel item-list" id="cart-items-list" style="gap:15px;"></div>
+
+                <div class="panel" id="suggest-box">
+                    <h3>🥤 Add a drink?</h3>
+                    <div id="suggest-list"></div>
+                </div>
 
                 <div class="coupon-bar">
                     <div class="coupon-info">
@@ -258,6 +291,9 @@
                     <div class="form-group">
                         <input type="tel" id="custPhone" placeholder="10-Digit WhatsApp Mobile Contact" maxlength="10">
                         <div class="error-txt" id="err-custPhone">Enter valid 10-digit smartphone number</div>
+                    </div>
+                    <div class="form-group">
+                        <input type="text" id="custNote" placeholder="Special instructions (e.g. less spicy)" maxlength="150">
                     </div>
                     <div class="form-group" style="margin-top:15px;">
                         <select id="checkoutPaymentSelect" onchange="app.handlePaymentUI(this.value)">
@@ -394,10 +430,28 @@
             { id: 37, name: "Mix Fruit Chocolate", category: "Fruit Chocolate", price: 150, trending: true }
         ];
 
+        // Small drawings for each menu category (kept inside the page, so they work offline)
+        const ART = {
+            "Maggi": '<path d="M12 34h56c0 18-12 30-28 30S12 52 12 34z" fill="#d9534f"/><path d="M16 34q6-14 12-2t12-2 12 2 12 2" fill="none" stroke="#ffd34d" stroke-width="6" stroke-linecap="round"/><path d="M50 30L68 8M58 32L74 14" stroke="#8a5a2b" stroke-width="3"/>',
+            "Sandwich": '<path d="M10 58L40 14l30 44z" fill="#e8b96a"/><path d="M16 50h48" stroke="#4caf50" stroke-width="6"/><path d="M20 43h40" stroke="#e53935" stroke-width="5"/><path d="M10 60h60" stroke="#c98f45" stroke-width="8" stroke-linecap="round"/>',
+            "Momos": '<ellipse cx="40" cy="60" rx="32" ry="8" fill="#8d6e63"/><g fill="#fff3e0" stroke="#d7b98e" stroke-width="2"><path d="M10 58q2-22 16-26 14 4 16 26z"/><path d="M38 58q2-22 16-26 14 4 16 26z"/><path d="M24 50q2-24 16-28 14 4 16 28z"/></g>',
+            "French Fries": '<g stroke="#ffc933" stroke-width="7" stroke-linecap="round"><path d="M26 40L20 14M34 40L32 8M42 40L44 12M50 40L56 9M56 42L63 20"/></g><path d="M18 34h44l-7 36H25z" fill="#e53935"/>',
+            "Slices": '<path d="M16 30c-8-18 56-18 48 0v36H16z" fill="#c98f45"/><path d="M22 32c-4-10 40-10 36 0v28H22z" fill="#ffe6b3"/><circle cx="40" cy="44" r="10" fill="#c62828"/>',
+            "Quick Bites": '<path d="M12 46c0-36 56-36 56 0z" fill="#e0a458"/><rect x="10" y="44" width="60" height="9" rx="4" fill="#b5462f"/><path d="M12 56h56c0 14-56 14-56 0z" fill="#d18f45"/>',
+            "Tea": '<path d="M20 30h36l-6 40H26z" fill="#b5623b"/><ellipse cx="38" cy="30" rx="18" ry="5" fill="#d9a066"/><path d="M30 20q-6-6 0-12M44 20q-6-6 0-12" fill="none" stroke="#bbb" stroke-width="3" stroke-linecap="round"/>',
+            "Coffee": '<path d="M16 28h40v24c0 24-40 24-40 0z" fill="#f5f0e8"/><ellipse cx="36" cy="28" rx="20" ry="5" fill="#6f4e37"/><path d="M56 34c18 0 14 22-3 20" fill="none" stroke="#f5f0e8" stroke-width="5"/><path d="M30 18q-6-6 0-12M42 18q-6-6 0-12" fill="none" stroke="#bbb" stroke-width="3" stroke-linecap="round"/>',
+            "Frankie Roll": '<g transform="rotate(35 40 40)"><rect x="27" y="10" width="26" height="60" rx="12" fill="#e8b96a"/><path d="M27 44h26v14q0 12-13 12T27 58z" fill="#eceff1"/><circle cx="34" cy="16" r="6" fill="#4caf50"/><circle cx="45" cy="15" r="6" fill="#e53935"/></g>',
+            "Fruit Chocolate": '<path d="M40 72C8 48 12 20 40 24c28-4 32 24 0 48z" fill="#e53950"/><path d="M14 42q10 8 18 0t18 2 16-2C62 58 52 66 40 72 28 62 18 54 14 42z" fill="#5d3a1a"/><path d="M28 24l12 4 12-4-6-10-6 8-6-8z" fill="#4caf50"/>'
+        };
+        const itemArt = (category, size) => `<svg viewBox="0 0 80 80" width="${size}" height="${size}" style="flex-shrink:0; background:var(--bg-tertiary); border-radius:14px; padding:6px;" role="img" aria-label="${category}">${ART[category] || ''}</svg>`;
+
         class PremiumMoonlightApp {
             constructor() {
                 this.WHATSAPP_MERCHANT_PHONE = "919978789793";
-                this.DELIVERY_CONSTANT_FEE = 30;
+                this.TABLE_COUNT = 6; // change this number when you add tables
+                const table = Number(new URLSearchParams(location.search).get('table'));
+                this.TABLE_NUMBER = Number.isInteger(table) && table >= 1 && table <= this.TABLE_COUNT ? String(table) : '';
+                this.DELIVERY_CONSTANT_FEE = this.TABLE_NUMBER ? 0 : 30;
 
                 this.activeLang = localStorage.getItem('moon_lang') || 'en';
                 this.activeTheme = localStorage.getItem('moon_theme') || 'dark';
@@ -436,6 +490,22 @@
                 this.updateBadgesQuantityUI();
                 this.updateThemeTogglerIcons();
                 this.loadProfileDataToInputs();
+                document.getElementById('table-actions').style.display = this.TABLE_NUMBER ? 'flex' : 'none';
+                this.showTableQrSheet();
+            }
+
+            // Owner only: open index.html?qr=1 to print the QR codes for all tables
+            showTableQrSheet() {
+                if (!new URLSearchParams(location.search).has('qr')) return;
+                const count = this.TABLE_COUNT;
+                document.getElementById('splash-screen')?.remove();
+                const base = location.origin + location.pathname;
+                const cards = Array.from({ length: count }, (_, i) => `
+                    <div style="display:inline-block; text-align:center; margin:10px; break-inside:avoid;">
+                        <img src="https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(`${base}?table=${i + 1}`)}" width="180" height="180" alt="Table ${i + 1}">
+                        <div style="font-weight:700;">Moonlight Cafe - Table ${i + 1}</div>
+                    </div>`).join('');
+                document.body.innerHTML = `<div style="background:#fff; color:#000; text-align:center; padding:15px; min-height:100vh;">${cards}</div>`;
             }
 
             registerOfflineHandlers() {
@@ -491,6 +561,7 @@
                 document.getElementById(`view-${targetViewTab}`).style.display = 'block';
                 document.getElementById(`btn-nav-${targetViewTab}`).classList.add('active');
 
+                if (targetViewTab === 'profile') this.renderOrderHistory();
                 if (targetViewTab === 'cart') this.recalculateBillCartUI();
                 window.scrollTo(0, 0);
             }
@@ -505,6 +576,14 @@
                 document.getElementById('custName').value = this.userProfile.name || '';
                 document.getElementById('custAddress').value = this.userProfile.address || '';
                 document.getElementById('custPhone').value = this.userProfile.phone || '';
+
+                // Table QR order: table number replaces the address
+                document.getElementById('bill-delivery').innerText = `₹${this.DELIVERY_CONSTANT_FEE}.00`;
+                if (this.TABLE_NUMBER) {
+                    const address = document.getElementById('custAddress');
+                    address.value = `Table ${this.TABLE_NUMBER}`;
+                    address.readOnly = true;
+                }
             }
 
             saveProfileData() {
@@ -552,7 +631,7 @@
                 const trendingItems = MENU_DATA.filter(i => i.trending);
                 trendingRow.innerHTML = trendingItems.map(item => `
                     <div class="trending-card">
-                        <div style="font-size:24px; margin-bottom:5px;">✨</div>
+                        ${itemArt(item.category, 72)}
                         <h4>${item.name}</h4>
                         <div class="price">₹${item.price}</div>
                         <div style="margin-top:8px; display:flex; justify-content:center;" id="qty-trend-${item.id}">
@@ -579,6 +658,7 @@
                     const isFav = this.favsState.includes(item.id) ? 'active fa-solid' : 'fa-regular';
                     return `
                         <div class="item-card">
+                            ${itemArt(item.category, 64)}
                             <div class="item-details">
                                 <div style="display:flex; justify-content:space-between; align-items:center;">
                                     <h3>${item.name}</h3>
@@ -611,6 +691,7 @@
 
                 target.innerHTML = favItems.map(item => `
                     <div class="item-card">
+                        ${itemArt(item.category, 64)}
                         <div class="item-details">
                             <div style="display:flex; justify-content:space-between; align-items:center;">
                                 <h3>${item.name}</h3>
@@ -662,6 +743,58 @@
                 }, 200);
             }
 
+            repeatLastOrder() {
+                const last = JSON.parse(localStorage.getItem('moon_last_order')) || {};
+                Object.entries(last).forEach(([id, entry]) => {
+                    const item = MENU_DATA.find(m => m.id === Number(id));
+                    if (item) this.cartState[id] = { name: item.name, price: item.price, qty: entry.qty };
+                });
+                localStorage.setItem('moon_cart_store', JSON.stringify(this.cartState));
+                this.updateBadgesQuantityUI();
+                this.refreshActiveCatalogViews();
+                this.recalculateBillCartUI();
+            }
+
+            openWhatsApp(text) {
+                const url = `https://wa.me/${this.WHATSAPP_MERCHANT_PHONE}?text=${encodeURIComponent(text)}`;
+                if (!window.open(url, '_blank')) window.location.href = url;
+            }
+
+            callTable(request) {
+                this.openWhatsApp(`*Table ${this.TABLE_NUMBER}:* ${request}`);
+            }
+
+            sendFeedback() {
+                const stars = document.getElementById('feedbackStars').value;
+                const comment = document.getElementById('feedbackText').value.trim();
+                this.openWhatsApp(`*Feedback:* ${stars}/5\n${comment}`);
+            }
+
+            saveOrderHistory() {
+                const history = JSON.parse(localStorage.getItem('moon_history')) || [];
+                const items = Object.values(this.cartState).map(i => `${i.name} x${i.qty}`).join(', ');
+                history.unshift({ date: new Date().toLocaleDateString('en-IN'), items, total: document.getElementById('bill-grand').innerText });
+                localStorage.setItem('moon_history', JSON.stringify(history.slice(0, 5)));
+            }
+
+            renderOrderHistory() {
+                const history = JSON.parse(localStorage.getItem('moon_history')) || [];
+                document.getElementById('order-history').innerHTML = history.length
+                    ? history.map(o => `<div class="bill-row"><span>${o.date}: ${o.items}</span><span>${o.total}</span></div>`).join('')
+                    : '<p style="font-size:12px; color:var(--text-muted);">No orders yet.</p>';
+            }
+
+            renderDrinkSuggestions() {
+                const drinks = MENU_DATA.filter(m => m.category === 'Tea' || m.category === 'Coffee');
+                const hasDrink = drinks.some(d => this.cartState[d.id]);
+                document.getElementById('suggest-box').style.display = hasDrink ? 'none' : 'block';
+                document.getElementById('suggest-list').innerHTML = drinks.map(d => `
+                    <div class="bill-row" style="align-items:center;">
+                        <span>${d.name} - ₹${d.price}</span>
+                        <button class="add-btn" onclick="app.mutateCartQuantity(${d.id}, 1)">ADD</button>
+                    </div>`).join('');
+            }
+
             toggleFavoriteEngine(id) {
                 if (this.favsState.includes(id)) {
                     this.favsState = this.favsState.filter(item => item !== id);
@@ -690,6 +823,7 @@
                 const listTarget = document.getElementById('cart-items-list');
 
                 if (keys.length === 0) {
+                    document.getElementById('reorderBtn').style.display = localStorage.getItem('moon_last_order') ? 'inline-block' : 'none';
                     emptyMsg.style.display = 'block';
                     activeWrap.style.display = 'none';
                     return;
@@ -713,6 +847,8 @@
 
                 let itemSubtotal = Object.values(this.cartState).reduce((s, i) => s + (i.price * i.qty), 0);
                 
+                this.renderDrinkSuggestions();
+
                 if (itemSubtotal < 150 && this.isCouponApplied) {
                     this.isCouponApplied = false;
                     localStorage.setItem('moon_coupon_state', false);
@@ -723,6 +859,10 @@
                 if (calculatedGst < 0) calculatedGst = 0;
                 
                 let grandFinalTotal = (itemSubtotal - couponDeduction) + this.DELIVERY_CONSTANT_FEE + calculatedGst;
+
+                if (document.getElementById('checkoutPaymentSelect').value === 'Online UPI' && grandFinalTotal !== this.quotedAmount) {
+                    this.handlePaymentUI('Online UPI');
+                }
 
                 document.getElementById('bill-subtotal').innerText = `₹${itemSubtotal}.00`;
                 document.getElementById('bill-gst').innerText = `₹${calculatedGst}.00`;
@@ -775,6 +915,7 @@
                     let disc = this.isCouponApplied ? 50 : 0;
                     let total = (sub - disc) + this.DELIVERY_CONSTANT_FEE + Math.round((sub - disc) * 0.05);
                     
+                    this.quotedAmount = total;
                     const upiStringUrl = `upi://pay?pa=9978789793@ptyes&pn=Moonlight%20Cafe&am=${total}&cu=INR`;
                     document.getElementById('upiGenQR').src = `https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=${encodeURIComponent(upiStringUrl)}`;
                     document.getElementById('upiGenQR').style.display = "block";
@@ -827,27 +968,27 @@
 
                 this.triggerGlobalOverlayLoader(true);
                 const statusMessageElement = document.getElementById("statusMessage");
-                statusMessageElement.innerHTML = "⏳ Verifying transaction with bank servers... Please wait.";
+                statusMessageElement.innerHTML = "⏳ Please wait...";
                 statusMessageElement.style.color = "orange";
 
                 setTimeout(() => {
                     this.triggerGlobalOverlayLoader(false);
-                    let simulationCheckSuccess = confirm("⚠️ SECURITY CHECK:\n\nOur system is matching your UPI reference token with bank servers.\n\nDid you successfully complete the payment transaction inside your UPI App?");
+                    let simulationCheckSuccess = confirm("Did you successfully complete the payment in your UPI app?");
                     
                     if (simulationCheckSuccess) {
                         clearInterval(this.countdownInterval);
                         this.paymentVerifiedToken = true;
                         document.getElementById("whatsappButton").disabled = false;
                         
-                        statusMessageElement.innerHTML = "✅ Transaction Automatically Verified & Secured!";
+                        statusMessageElement.innerHTML = "✅ Payment noted. The cafe will check it.";
                         statusMessageElement.style.color = "#00c853";
-                        alert("✅ Transaction Success Token Issued! You can now dispatch your order to WhatsApp.");
+                        alert("✅ You can now send your order on WhatsApp.");
                     } else {
                         this.paymentVerifiedToken = false;
                         document.getElementById("whatsappButton").disabled = true;
-                        statusMessageElement.innerHTML = "❌ Bank Verification Failed. Please pay or use Cash On Delivery.";
+                        statusMessageElement.innerHTML = "❌ Payment not confirmed. Please pay or use Cash On Delivery.";
                         statusMessageElement.style.color = "#ff4d6d";
-                        alert("❌ Transaction verification rejected by merchant gateway. Please re-scan and try again.");
+                        alert("❌ Payment not confirmed. Please scan and try again.");
                     }
                 }, 2500);
             }
@@ -879,48 +1020,52 @@
 
                 if (!isValid) return;
 
-                this.triggerGlobalOverlayLoader(true);
-
                 let text = `*🌙 MOONLIGHT CAFE ORDER 🌙*\n\n`;
                 text += `*👤 Customer:* ${name}\n`;
                 text += `*📞 Contact:* ${phone}\n`;
-                text += `*📍 Address:* ${addr}\n`;
+                text += this.TABLE_NUMBER ? `*🍽️ Table:* ${this.TABLE_NUMBER}\n` : `*📍 Address:* ${addr}\n`;
                 text += `---------------------------------\n`;
                 
                 Object.values(this.cartState).forEach(i => {
                     text += `• ${i.name} [x${i.qty}] - ₹${i.price * i.qty}\n`;
                 });
 
+                const note = document.getElementById('custNote').value.trim();
+                if (note) text += `*📝 Note:* ${note}\n`;
                 text += `---------------------------------\n`;
                 text += `*Coupon Discount:* ${this.isCouponApplied ? '-₹50.00' : '₹0.00'}\n`;
-                text += `*GST (5%) + Delivery:* Included\n`;
+                text += this.TABLE_NUMBER ? `*GST (5%):* Included\n` : `*GST (5%) + Delivery:* Included\n`;
                 text += `*Grand Total:* ${document.getElementById('bill-grand').innerText}\n`;
                 text += `*💳 Mode:* ${payMode}\n`;
                 if(payMode === "Online UPI") {
-                    text += `*🛡️ Verification:* AUTOMATED TOKEN OK\n`;
+                    text += `*⚠️ Payment:* Customer says paid. Please check in your UPI app.\n`;
                 }
                 text += `\n_Sent via Premium Mobile WebApp System_`;
 
-                setTimeout(() => {
-                    this.triggerGlobalOverlayLoader(false);
-                    document.getElementById('success-popup').classList.add('active');
+                const orderUrl = `https://wa.me/${this.WHATSAPP_MERCHANT_PHONE}?text=${encodeURIComponent(text)}`;
+                const orderWindow = window.open(orderUrl, '_blank');
 
-                    setTimeout(() => {
-                        this.cartState = {};
-                        this.isCouponApplied = false;
-                        this.paymentVerifiedToken = false;
-                        localStorage.setItem('moon_cart_store', JSON.stringify(this.cartState));
-                        localStorage.setItem('moon_coupon_state', false);
-                        
-                        document.getElementById('upiPaymentContainer').style.display = 'none';
-                        this.updateBadgesQuantityUI();
-                        this.refreshActiveCatalogViews();
-                        
-                        window.open(`https://wa.me/${this.WHATSAPP_MERCHANT_PHONE}?text=${encodeURIComponent(text)}`, '_blank');
-                        this.hideSuccessPopup();
-                        this.switchTab('home');
-                    }, 2000);
-                }, 800);
+                document.getElementById('success-popup').classList.add('active');
+
+                setTimeout(() => {
+                    this.saveOrderHistory();
+                    localStorage.setItem('moon_last_order', JSON.stringify(this.cartState));
+                    document.getElementById('custNote').value = '';
+                    this.cartState = {};
+                    this.isCouponApplied = false;
+                    this.paymentVerifiedToken = false;
+                    localStorage.setItem('moon_cart_store', JSON.stringify(this.cartState));
+                    localStorage.setItem('moon_coupon_state', false);
+
+                    document.getElementById('checkoutPaymentSelect').value = '';
+                    this.handlePaymentUI('');
+                    this.updateBadgesQuantityUI();
+                    this.refreshActiveCatalogViews();
+
+                    this.hideSuccessPopup();
+                    this.switchTab('home');
+                    if (!orderWindow) window.location.href = orderUrl;
+                }, 2000);
             }
 
             hideSuccessPopup() {

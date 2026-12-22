@@ -218,7 +218,7 @@ this.WHATSAPP_MERCHANT_PHONE = "919978789793";
 UPI
 
 ```javascript
-9426004345@ptyes
+9978789793@ptyes
 ```
 
 Replace with your own number and UPI ID.

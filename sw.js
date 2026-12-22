@@ -1,11 +1,10 @@
-const CACHE_NAME = "moonlight-v2";
+const CACHE_NAME = "moonlight-v3";
 
 const ASSETS = [
   "./",
   "./index.html",
   "./manifest.json",
-  "./icon-192.png",
-  "./icon-512.png",
+  "./icon.png",
 
   "https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css",
   "https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&family=Great+Vibes&display=swap"
@@ -35,25 +34,29 @@ self.addEventListener("activate", (event) => {
 
 // Fetch
 self.addEventListener("fetch", (event) => {
+  const request = event.request;
+  if (request.method !== "GET" || !request.url.startsWith("http")) return;
+
+  const save = (response) => {
+    if (response.ok || response.type === "opaque") {
+      const clone = response.clone();
+      caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+    }
+    return response;
+  };
+
+  // Pages: network first so updates reach customers, cache when offline
+  if (request.mode === "navigate") {
+    event.respondWith(
+      fetch(request)
+        .then(save)
+        .catch(() => caches.match(request).then((r) => r || caches.match("./index.html")))
+    );
+    return;
+  }
+
+  // Other files: cache first
   event.respondWith(
-    caches.match(event.request).then((response) => {
-      return (
-        response ||
-        fetch(event.request)
-          .then((networkResponse) => {
-            if (
-              event.request.method === "GET" &&
-              event.request.url.startsWith("http")
-            ) {
-              const clone = networkResponse.clone();
-              caches.open(CACHE_NAME).then((cache) => {
-                cache.put(event.request, clone);
-              });
-            }
-            return networkResponse;
-          })
-          .catch(() => caches.match("./index.html"))
-      );
-    })
+    caches.match(request).then((r) => r || fetch(request).then(save))
   );
 });
