@@ -183,9 +183,17 @@
                 <p id="lang-tagline">Magic Music & Moonlight Garden Vibes ✨ Taste Delicious Food Under The Beautiful Moonlight</p>
             </div>
 
-            <div id="table-actions" class="panel" style="display:none; gap:10px;">
-                <button class="add-btn" style="flex:1;" onclick="app.callTable('Please send a waiter')">🙋 Call Waiter</button>
-                <button class="add-btn" style="flex:1;" onclick="app.callTable('Please bring the bill')">🧾 Request Bill</button>
+            <div id="table-actions" class="panel" style="display:none; gap:6px; padding:12px 8px;">
+                <button class="add-btn" style="flex:1; padding:8px 2px; font-size:11px;" onclick="app.callTable('Please send a waiter')">🙋 Call Waiter</button>
+                <button class="add-btn" style="flex:1; padding:8px 2px; font-size:11px;" onclick="app.callTable('Please bring the bill')">🧾 Request Bill</button>
+                <button class="add-btn" style="flex:1; padding:8px 2px; font-size:11px;" onclick="app.askWifi()">📶 WiFi</button>
+            </div>
+
+            <div class="panel" id="order-status" style="display:none; text-align:center; font-size:13px;"></div>
+
+            <div class="panel">
+                <h3>🎁 Today's Offer</h3>
+                <p style="font-size:13px;"><b>MOON50:</b> flat ₹50 off on orders above ₹150. Apply it in your cart.</p>
             </div>
 
             <div class="trending-section">
@@ -201,6 +209,18 @@
 
             <div class="filter-scroller no-scrollbar" id="category-chips"></div>
             <div class="item-list" id="home-catalog-list"></div>
+
+            <div class="panel" style="margin-top:20px;">
+                <h3>📅 Book a Table</h3>
+                <div class="form-group"><input type="text" id="bookName" placeholder="Your name"></div>
+                <div class="form-group"><input type="tel" id="bookPhone" placeholder="10-digit mobile number" maxlength="10"></div>
+                <div class="form-group"><label>Date</label><input type="date" id="bookDate"></div>
+                <div class="form-group"><label>Time</label><input type="time" id="bookTime"></div>
+                <div class="form-group"><input type="number" id="bookGuests" placeholder="Number of guests" min="1" max="40"></div>
+                <button class="add-btn" style="width:100%;" onclick="app.bookTable()">Book on WhatsApp</button>
+            </div>
+
+            <a id="map-link" class="add-btn" style="display:none; text-align:center; text-decoration:none; margin-top:10px;" target="_blank" rel="noopener">📍 Find Us on Google Maps</a>
         </div>
 
         <div id="view-favs" class="view-panel" style="display:none;">
@@ -250,6 +270,7 @@
                     <input type="text" id="feedbackText" placeholder="Your feedback" maxlength="200">
                 </div>
                 <button class="add-btn" style="width:100%;" onclick="app.sendFeedback()">Send on WhatsApp</button>
+                <a id="google-review" class="add-btn" style="display:none; text-align:center; text-decoration:none; margin-top:10px;" target="_blank" rel="noopener">⭐ Review us on Google</a>
             </div>
         </div>
 
@@ -299,6 +320,7 @@
                         <select id="checkoutPaymentSelect" onchange="app.handlePaymentUI(this.value)">
                             <option value="">-- Select Payment Method --</option>
                             <option value="Cash On Delivery">💵 Cash On Delivery</option>
+                            <option value="Pay At Counter">🏪 Pay at Counter</option>
                             <option value="Online UPI">📲 Scan to Pay Online (UPI)</option>
                         </select>
                         <div class="error-txt" id="err-paymode">Please pick payment option</div>
@@ -445,6 +467,16 @@
         };
         const itemArt = (category, size) => `<svg viewBox="0 0 80 80" width="${size}" height="${size}" style="flex-shrink:0; background:var(--bg-tertiary); border-radius:14px; padding:6px;" role="img" aria-label="${category}">${ART[category] || ''}</svg>`;
 
+        // CAFE SETTINGS: fill these in. An empty value keeps that button hidden.
+        const CAFE = {
+            wifiName: "",
+            wifiPassword: "",
+            googleReviewUrl: "",
+            mapAddress: "",
+            readyMinutes: 15,
+            soldOut: [] // item ids that are finished today, e.g. [13, 28]
+        };
+
         class PremiumMoonlightApp {
             constructor() {
                 this.WHATSAPP_MERCHANT_PHONE = "919978789793";
@@ -490,6 +522,7 @@
                 this.updateBadgesQuantityUI();
                 this.updateThemeTogglerIcons();
                 this.loadProfileDataToInputs();
+                this.applyCafeSettings();
                 document.getElementById('table-actions').style.display = this.TABLE_NUMBER ? 'flex' : 'none';
                 this.showTableQrSheet();
             }
@@ -719,10 +752,12 @@
                         </div>
                     `;
                 }
+                if (CAFE.soldOut.includes(Number(id))) return `<span style="font-size:11px; font-weight:700; color:#ff4d6d;">SOLD OUT</span>`;
                 return `<button class="add-btn" onclick="app.mutateCartQuantity(${id}, 1)">ADD</button>`;
             }
 
             mutateCartQuantity(id, changeValue) {
+                if (changeValue > 0 && CAFE.soldOut.includes(Number(id))) return;
                 this.triggerGlobalOverlayLoader(true);
                 
                 setTimeout(() => {
@@ -747,12 +782,48 @@
                 const last = JSON.parse(localStorage.getItem('moon_last_order')) || {};
                 Object.entries(last).forEach(([id, entry]) => {
                     const item = MENU_DATA.find(m => m.id === Number(id));
-                    if (item) this.cartState[id] = { name: item.name, price: item.price, qty: entry.qty };
+                    if (item && !CAFE.soldOut.includes(item.id)) this.cartState[id] = { name: item.name, price: item.price, qty: entry.qty };
                 });
                 localStorage.setItem('moon_cart_store', JSON.stringify(this.cartState));
                 this.updateBadgesQuantityUI();
                 this.refreshActiveCatalogViews();
                 this.recalculateBillCartUI();
+            }
+
+            applyCafeSettings() {
+                CAFE.soldOut.forEach(id => delete this.cartState[id]);
+                localStorage.setItem('moon_cart_store', JSON.stringify(this.cartState));
+                this.updateBadgesQuantityUI();
+                this.refreshActiveCatalogViews();
+                const show = (id, url) => {
+                    const link = document.getElementById(id);
+                    link.href = url;
+                    link.style.display = 'block';
+                };
+                if (CAFE.googleReviewUrl) show('google-review', CAFE.googleReviewUrl);
+                if (CAFE.mapAddress) show('map-link', `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(CAFE.mapAddress)}`);
+            }
+
+            askWifi() {
+                if (CAFE.wifiName) alert(`WiFi: ${CAFE.wifiName}\nPassword: ${CAFE.wifiPassword}`);
+                else this.callTable('Please share the WiFi password');
+            }
+
+            showOrderStatus() {
+                const ready = new Date(Date.now() + CAFE.readyMinutes * 60000).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+                const box = document.getElementById('order-status');
+                box.innerText = `🍳 Press Send in WhatsApp to place your order. It should be ready by about ${ready}.`;
+                box.style.display = 'block';
+            }
+
+            bookTable() {
+                const value = id => document.getElementById(id).value.trim();
+                const [name, phone, date, time, guests] = ['bookName', 'bookPhone', 'bookDate', 'bookTime', 'bookGuests'].map(value);
+                if (!name || !/^\d{10}$/.test(phone) || !date || !time || !(Number(guests) >= 1)) {
+                    alert('Please fill all booking details.');
+                    return;
+                }
+                this.openWhatsApp(`*📅 Table Booking*\nName: ${name}\nPhone: ${phone}\nDate: ${date.split('-').reverse().join('/')}\nTime: ${time}\nGuests: ${guests}`);
             }
 
             openWhatsApp(text) {
@@ -791,7 +862,7 @@
                 document.getElementById('suggest-list').innerHTML = drinks.map(d => `
                     <div class="bill-row" style="align-items:center;">
                         <span>${d.name} - ₹${d.price}</span>
-                        <button class="add-btn" onclick="app.mutateCartQuantity(${d.id}, 1)">ADD</button>
+                        ${this.generateQuantityCounterMarkup(d.id)}
                     </div>`).join('');
             }
 
@@ -1048,6 +1119,7 @@
                 document.getElementById('success-popup').classList.add('active');
 
                 setTimeout(() => {
+                    this.showOrderStatus();
                     this.saveOrderHistory();
                     localStorage.setItem('moon_last_order', JSON.stringify(this.cartState));
                     document.getElementById('custNote').value = '';
