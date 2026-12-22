@@ -231,7 +231,7 @@
         <div id="view-profile" class="view-panel" style="display:none;">
             <div class="section-title">👤 <span id="lang-profile-title">User Profile</span></div>
             <div class="panel">
-                <h3 style="border:none; margin-bottom:5px;">Manage Personal Details</h3>
+                <h3 style="border:none; margin-bottom:5px;">Customer Login</h3>
                 <p style="font-size:12px; color:var(--text-muted); margin-bottom:15px;">Your details are securely saved locally for seamless checkout experiences.</p>
                 
                 <div class="form-group">
@@ -247,12 +247,14 @@
                     <input type="tel" id="profPhone" placeholder="Enter 10-digit mobile number" maxlength="10">
                 </div>
                 
-                <button class="action-btn-prime" style="background:var(--accent-gradient); color:#000; margin-top:10px;" onclick="app.saveProfileData()">💾 Save Profile Info</button>
+                <button class="action-btn-prime" style="background:var(--accent-gradient); color:#000; margin-top:10px;" onclick="app.saveProfileData()">💾 Login / Save</button>
+                <button class="add-btn" style="width:100%; margin-top:8px;" onclick="app.logoutCustomer()">Logout</button>
             </div>
 
             <div class="panel">
                 <h3>🕘 My Orders</h3>
                 <div id="order-history"></div>
+                <div id="cloud-orders"></div>
             </div>
 
             <div class="panel">
@@ -611,7 +613,7 @@
                 document.getElementById(`view-${targetViewTab}`).style.display = 'block';
                 document.getElementById(`btn-nav-${targetViewTab}`).classList.add('active');
 
-                if (targetViewTab === 'profile') this.renderOrderHistory();
+                if (targetViewTab === 'profile') { this.renderOrderHistory(); this.renderCloudOrders(); }
                 if (targetViewTab === 'cart') this.recalculateBillCartUI();
                 window.scrollTo(0, 0);
             }
@@ -641,8 +643,8 @@
                 const address = document.getElementById('profAddress').value.trim();
                 const phone = document.getElementById('profPhone').value.trim();
 
-                if(!name || !address || !/^\d{10}$/.test(phone)) {
-                    alert("⚠️ Please enter valid profile details. Phone number must be 10 digits.");
+                if(!name || !/^\d{10}$/.test(phone)) {
+                    alert("⚠️ Please enter your name and a 10-digit mobile number.");
                     return;
                 }
 
@@ -844,6 +846,77 @@
                 this.openWhatsApp(`*📅 Table Booking*\nName: ${name}\nPhone: ${phone}\nDate: ${date.split('-').reverse().join('/')}\nTime: ${time}\nGuests: ${guests}`);
             }
 
+            logoutCustomer() {
+                ['moon_profile_store', 'moon_my_orders', 'moon_history', 'moon_last_order', 'moon_track'].forEach(k => localStorage.removeItem(k));
+                location.reload();
+            }
+
+            // Orders placed from this phone, with live status. Nobody can look them up by mobile number.
+            async renderCloudOrders() {
+                const box = document.getElementById('cloud-orders');
+                const ids = JSON.parse(localStorage.getItem('moon_my_orders')) || [];
+                if (!db || !ids.length) return box.replaceChildren();
+                try {
+                    const snaps = await Promise.all(ids.map(id => db.collection('orders').doc(id).get()));
+                    box.replaceChildren(this.makeElement('b', 'Order status'));
+                    snaps.map(s => s.data()).filter(Boolean).forEach(o => {
+                        const items = o.items.map(i => `${i.name} x${i.qty}`).join(', ');
+                        box.appendChild(this.makeElement('div', `${items} - ₹${o.total} (${this.statusLabel(o)})`, 'bill-row'));
+                    });
+                } catch (err) { console.log(err.message); }
+            }
+
+            statusLabel(o) {
+                if (o.status === 'new' && o.payment === 'Online UPI') return o.paid ? 'Paid' : 'Payment checking';
+                return { new: 'Received', preparing: 'Preparing', done: 'Ready', cancelled: 'Cancelled' }[o.status] || o.status;
+            }
+
+            // Owner: customer list built from all orders
+            async loadCustomers() {
+                const list = document.getElementById('own-customers');
+                list.textContent = 'Loading...';
+                try {
+                    const snap = await db.collection('orders').orderBy('createdAt', 'desc').limit(1000).get();
+                    this.allOrders = snap.docs.map(d => d.data());
+                } catch (err) {
+                    list.textContent = err.message;
+                    return;
+                }
+                const customers = new Map();
+                this.allOrders.forEach(o => {
+                    const c = customers.get(o.phone) || { name: o.name, phone: o.phone, orders: 0, spent: 0 };
+                    if (o.status !== 'cancelled' && !(o.payment === 'Online UPI' && !o.paid)) {
+                        c.orders += 1;
+                        c.spent += Number(o.total) || 0;
+                    }
+                    customers.set(o.phone, c);
+                });
+                list.replaceChildren(this.makeElement('b', `${customers.size} customers`));
+                customers.forEach(c => list.appendChild(this.makeElement('div', `${c.name} (${c.phone}) - ${c.orders} orders, ₹${c.spent}`, 'bill-row')));
+                document.getElementById('own-csv').style.display = 'inline-block';
+            }
+
+            downloadCsv() {
+                // a leading quote stops Excel from running customer text as a formula
+                const cell = v => {
+                    let text = String(v ?? '');
+                    if (/^[=+\-@\t\r]/.test(text)) text = "'" + text;
+                    return `"${text.replace(/"/g, '""')}"`;
+                };
+                const rows = [['Date', 'Name', 'Mobile', 'Table/Address', 'Items', 'Total', 'Payment', 'Status']];
+                this.allOrders.forEach(o => rows.push([
+                    o.createdAt && o.createdAt.toDate ? o.createdAt.toDate().toLocaleString('en-IN') : '',
+                    o.name, o.phone, o.table ? `Table ${o.table}` : o.address,
+                    o.items.map(i => `${i.name} x${i.qty}`).join(', '), o.total, o.payment, this.statusLabel(o)
+                ]));
+                const blob = new Blob(['\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+                const link = document.createElement('a');
+                link.href = URL.createObjectURL(blob);
+                link.download = 'moonlight-orders.csv';
+                link.click();
+                URL.revokeObjectURL(link.href);
+            }
+
             startCloud() {
                 const params = new URLSearchParams(location.search);
                 if (params.has('owner')) return this.showOwnerPanel();
@@ -872,6 +945,10 @@
                     status: 'new',
                     createdAt: firebase.firestore.FieldValue.serverTimestamp()
                 });
+                done.then(() => {
+                    const mine = JSON.parse(localStorage.getItem('moon_my_orders')) || [];
+                    localStorage.setItem('moon_my_orders', JSON.stringify([ref.id, ...mine].slice(0, 20)));
+                }).catch(() => {});
                 return { id: ref.id, done };
             }
 
@@ -949,6 +1026,10 @@
                             <div class="panel"><h3>📊 Today</h3><div id="own-report"></div>
                                 <button class="add-btn" id="own-share" style="margin-top:10px;">Send report on WhatsApp</button></div>
                             <div class="panel"><h3>🍳 Live Orders</h3><div id="own-orders"></div></div>
+                            <div class="panel"><h3>👥 Customers</h3>
+                                <button class="add-btn" id="own-load">Show customers</button>
+                                <button class="add-btn" id="own-csv" style="display:none;">⬇ Download Excel (CSV)</button>
+                                <div id="own-customers" style="margin-top:10px;"></div></div>
                             <div class="panel"><h3>📦 Stock</h3><div id="own-stock"></div></div>
                             <button class="add-btn" id="own-logout">Logout</button>
                         </div>
@@ -962,7 +1043,9 @@
                 let stops = [];
                 $('own-login-btn').onclick = () => auth.signInWithEmailAndPassword($('own-email').value.trim(), $('own-pass').value)
                     .catch(() => fail({ message: 'Login failed. Check email and password.' }));
-                $('own-logout').onclick = () => auth.signOut();
+                $('own-logout').onclick = () => { $('own-customers').replaceChildren(); $('own-csv').style.display = 'none'; this.allOrders = []; auth.signOut(); };
+                $('own-load').onclick = () => this.loadCustomers();
+                $('own-csv').onclick = () => this.downloadCsv();
                 auth.onAuthStateChanged(user => {
                     stops.forEach(stop => stop());
                     stops = [];
