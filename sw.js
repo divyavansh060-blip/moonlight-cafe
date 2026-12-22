@@ -1,4 +1,4 @@
-const CACHE_NAME = "moonlight-v3";
+const CACHE_NAME = "moonlight-v4";
 
 const ASSETS = [
   "./",
@@ -36,6 +36,10 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET" || !request.url.startsWith("http")) return;
+
+  // Live database and login traffic must never be cached
+  const host = new URL(request.url).hostname;
+  if (["firestore.googleapis.com", "identitytoolkit.googleapis.com", "securetoken.googleapis.com"].includes(host)) return;
 
   const save = (response) => {
     if (response.ok || response.type === "opaque") {

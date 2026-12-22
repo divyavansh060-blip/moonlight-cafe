@@ -378,7 +378,23 @@
         </div>
     </div>
 
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
     <script>
+        // Firebase web config is public by design. Data is protected by Firestore Security Rules.
+        const FIREBASE_CONFIG = {
+            apiKey: "AIzaSyC_PfBanx3m5lPquU0I_YAx98Iu1DFzGSA",
+            authDomain: "moonlight-cafe-cf9db.firebaseapp.com",
+            projectId: "moonlight-cafe-cf9db",
+            storageBucket: "moonlight-cafe-cf9db.firebasestorage.app",
+            messagingSenderId: "1078020951693",
+            appId: "1:1078020951693:web:3e8718165b22d5650f9cc4"
+        };
+        // If Firebase cannot load (offline), the app keeps working with WhatsApp only
+        let db = null;
+        try { firebase.initializeApp(FIREBASE_CONFIG); db = firebase.firestore(); } catch (e) { console.log('Firebase unavailable'); }
+
         const translationDictionary = {
             en: {
                 welcome: "Welcome to Moonlight Cafe",
@@ -524,6 +540,7 @@
                 this.loadProfileDataToInputs();
                 this.applyCafeSettings();
                 document.getElementById('table-actions').style.display = this.TABLE_NUMBER ? 'flex' : 'none';
+                this.startCloud();
                 this.showTableQrSheet();
             }
 
@@ -826,6 +843,150 @@
                 this.openWhatsApp(`*📅 Table Booking*\nName: ${name}\nPhone: ${phone}\nDate: ${date.split('-').reverse().join('/')}\nTime: ${time}\nGuests: ${guests}`);
             }
 
+            startCloud() {
+                const params = new URLSearchParams(location.search);
+                if (params.has('owner')) return this.showOwnerPanel();
+                if (!db || params.has('qr')) return;
+                db.doc('settings/stock').onSnapshot(snap => {
+                    CAFE.soldOut = (snap.data() && snap.data().soldOut) || [];
+                    this.applyCafeSettings();
+                    if (this.activeTabRoute === 'cart') this.recalculateBillCartUI();
+                }, err => console.log(err.message));
+            }
+
+            saveCloudOrder(name, phone, address, payment) {
+                if (!db) return;
+                db.collection('orders').add({
+                    name: name.slice(0, 60),
+                    phone,
+                    address: address.slice(0, 200),
+                    table: this.TABLE_NUMBER,
+                    note: document.getElementById('custNote').value.trim().slice(0, 150),
+                    payment,
+                    items: Object.values(this.cartState).map(i => ({ name: i.name, qty: i.qty, price: i.price })),
+                    total: Number(document.getElementById('bill-grand').innerText.replace(/[^0-9.]/g, '')),
+                    status: 'new',
+                    createdAt: firebase.firestore.FieldValue.serverTimestamp()
+                }).catch(err => console.log(err.message));
+            }
+
+            // Owner and kitchen screen: open index.html?owner
+            showOwnerPanel() {
+                document.getElementById('splash-screen')?.remove();
+                const panel = document.createElement('div');
+                panel.id = 'owner-panel';
+                panel.style.cssText = 'position:fixed; inset:0; z-index:20000; overflow:auto; background:var(--bg-primary); padding:15px;';
+                panel.innerHTML = `
+                    <div style="max-width:480px; margin:0 auto;">
+                        <h3 style="margin-bottom:12px;">👨‍🍳 Owner Dashboard</h3>
+                        <div id="own-msg" class="error-txt" style="display:block; margin-bottom:10px;"></div>
+                        <div id="own-login" class="panel">
+                            <div class="form-group"><input type="email" id="own-email" placeholder="Owner email"></div>
+                            <div class="form-group"><input type="password" id="own-pass" placeholder="Password"></div>
+                            <button class="action-btn-prime" id="own-login-btn">Login</button>
+                        </div>
+                        <div id="own-main" style="display:none;">
+                            <div class="panel"><h3>📊 Today</h3><div id="own-report"></div>
+                                <button class="add-btn" id="own-share" style="margin-top:10px;">Send report on WhatsApp</button></div>
+                            <div class="panel"><h3>🍳 Live Orders</h3><div id="own-orders"></div></div>
+                            <div class="panel"><h3>📦 Stock</h3><div id="own-stock"></div></div>
+                            <button class="add-btn" id="own-logout">Logout</button>
+                        </div>
+                    </div>`;
+                document.body.appendChild(panel);
+                const $ = id => document.getElementById(id);
+                const fail = err => $('own-msg').innerText = err.message;
+                if (!db || !firebase.auth) return fail({ message: 'No connection to Firebase. Check the internet and refresh.' });
+
+                const auth = firebase.auth();
+                let stops = [];
+                $('own-login-btn').onclick = () => auth.signInWithEmailAndPassword($('own-email').value.trim(), $('own-pass').value)
+                    .catch(() => fail({ message: 'Login failed. Check email and password.' }));
+                $('own-logout').onclick = () => auth.signOut();
+                auth.onAuthStateChanged(user => {
+                    stops.forEach(stop => stop());
+                    stops = [];
+                    $('own-msg').innerText = '';
+                    $('own-login').style.display = user ? 'none' : 'block';
+                    $('own-main').style.display = user ? 'block' : 'none';
+                    if (!user) return;
+                    const start = new Date();
+                    start.setHours(0, 0, 0, 0);
+                    stops.push(db.collection('orders').where('createdAt', '>=', start).orderBy('createdAt', 'desc')
+                        .onSnapshot(snap => this.renderOwnerOrders(snap.docs), fail));
+                    stops.push(db.doc('settings/stock')
+                        .onSnapshot(snap => this.renderOwnerStock((snap.data() && snap.data().soldOut) || [], fail), fail));
+                    // start a fresh day at midnight
+                    const timer = setTimeout(() => location.reload(), new Date(start).setDate(start.getDate() + 1) - Date.now() + 1000);
+                    stops.push(() => clearTimeout(timer));
+                });
+            }
+
+            // Customer text is added with textContent only, never as HTML
+            makeElement(tag, text, className) {
+                const element = document.createElement(tag);
+                element.textContent = text;
+                if (className) element.className = className;
+                return element;
+            }
+
+            renderOwnerOrders(docs) {
+                const orders = docs.map(d => ({ ref: d.ref, ...d.data() }));
+                const valid = orders.filter(o => o.status !== 'cancelled');
+                const sales = valid.reduce((sum, o) => sum + (Number(o.total) || 0), 0);
+                const sold = {};
+                valid.forEach(o => (o.items || []).forEach(i => sold[i.name] = (sold[i.name] || 0) + i.qty));
+                const top = Object.entries(sold).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([n, q]) => `${n} x${q}`).join(', ') || '-';
+                const report = `Orders: ${valid.length}\nSales: ₹${sales}\nTop items: ${top}`;
+                const box = document.getElementById('own-report');
+                box.style.whiteSpace = 'pre-line';
+                box.textContent = report;
+                document.getElementById('own-share').onclick = () =>
+                    this.openWhatsApp(`*Moonlight Cafe - ${new Date().toLocaleDateString('en-IN')}*\n${report}`);
+
+                const list = document.getElementById('own-orders');
+                list.replaceChildren();
+                if (!orders.length) list.appendChild(this.makeElement('p', 'No orders yet today.'));
+                const next = { new: ['preparing', 'Start preparing'], preparing: ['done', 'Mark done'] };
+                orders.forEach(o => {
+                    const card = this.makeElement('div', '', 'panel');
+                    const place = o.table ? `Table ${o.table}` : o.address;
+                    card.appendChild(this.makeElement('b', `${place} - ${String(o.status).toUpperCase()}`));
+                    card.appendChild(this.makeElement('div', `${o.name} (${o.phone})`));
+                    (o.items || []).forEach(i => card.appendChild(this.makeElement('div', `• ${i.name} x${i.qty}`)));
+                    if (o.note) card.appendChild(this.makeElement('div', `📝 ${o.note}`));
+                    card.appendChild(this.makeElement('div', `₹${o.total} - ${o.payment}`));
+                    const addButton = (label, status) => {
+                        const button = this.makeElement('button', label, 'add-btn');
+                        button.style.margin = '8px 8px 0 0';
+                        button.onclick = () => o.ref.update({ status }).catch(err => alert(err.message));
+                        card.appendChild(button);
+                    };
+                    if (next[o.status]) {
+                        addButton(next[o.status][1], next[o.status][0]);
+                        addButton('Cancel', 'cancelled');
+                    }
+                    list.appendChild(card);
+                });
+            }
+
+            renderOwnerStock(soldOut, fail) {
+                const list = document.getElementById('own-stock');
+                list.replaceChildren();
+                MENU_DATA.forEach(item => {
+                    const off = soldOut.includes(item.id);
+                    const row = this.makeElement('div', '', 'bill-row');
+                    row.appendChild(this.makeElement('span', item.name));
+                    const button = this.makeElement('button', off ? 'SOLD OUT' : 'Available', 'add-btn');
+                    if (off) button.style.color = '#ff4d6d';
+                    button.onclick = () => db.doc('settings/stock')
+                        .set({ soldOut: off ? soldOut.filter(id => id !== item.id) : [...soldOut, item.id] })
+                        .catch(fail);
+                    row.appendChild(button);
+                    list.appendChild(row);
+                });
+            }
+
             openWhatsApp(text) {
                 const url = `https://wa.me/${this.WHATSAPP_MERCHANT_PHONE}?text=${encodeURIComponent(text)}`;
                 if (!window.open(url, '_blank')) window.location.href = url;
@@ -1112,6 +1273,8 @@
                     text += `*⚠️ Payment:* Customer says paid. Please check in your UPI app.\n`;
                 }
                 text += `\n_Sent via Premium Mobile WebApp System_`;
+
+                this.saveCloudOrder(name, phone, addr, payMode);
 
                 const orderUrl = `https://wa.me/${this.WHATSAPP_MERCHANT_PHONE}?text=${encodeURIComponent(text)}`;
                 const orderWindow = window.open(orderUrl, '_blank');
